@@ -25,3 +25,4 @@ eslint_report.json
 *.njsproj
 *.sln
 *.sw?
+.neon

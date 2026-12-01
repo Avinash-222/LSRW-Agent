@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@neon/config": "^1.14.13",
+    "@neon/env": "^2.1.16",
     "canvas-confetti": "^1.9.4",
     "framer-motion": "^12.34.3",
     "groq-sdk": "^0.37.0",

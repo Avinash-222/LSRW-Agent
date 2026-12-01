@@ -1,9 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
-import pool from './db.js';
-
-dotenv.config();
+import pool, { directPool } from './db.js';
 
 const app = express();
 
@@ -13,11 +10,11 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 5000;
 
-// Initialize Database (Create table if it doesn't exist)
+// Initialize Database (Create table if it doesn't exist) using direct connection
 const initializeDb = async () => {
     try {
-        const client = await pool.connect();
-        const dbUrl = process.env.DATABASE_URL || 'UNDEFINED';
+        const client = await directPool.connect();
+        const dbUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL || 'UNDEFINED';
         const redactedUrl = dbUrl.replace(/:([^@]+)@/, ':****@');
         console.log(`✅ Successfully connected to the PostgreSQL database: ${redactedUrl}`);
         
@@ -40,17 +37,22 @@ const initializeDb = async () => {
         
         client.release();
     } catch (err) {
-        const dbUrl = process.env.DATABASE_URL || 'UNDEFINED';
+        const dbUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL || 'UNDEFINED';
         const redactedUrl = dbUrl.replace(/:([^@]+)@/, ':****@');
         console.error('❌ Database error details:', err.message);
         console.log(`⚠️  Debug Info: Connecting to ${redactedUrl}`);
-        console.log('⚠️  Ensure PostgreSQL is running on the specified port.');
+        console.log('⚠️  Ensure DATABASE_URL / DATABASE_URL_UNPOOLED is configured.');
     }
 };
 
-// Test route
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'Server is running' });
+// Test route (verifies Neon Postgres connectivity)
+app.get('/api/health', async (req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ status: 'ok', message: 'Server is running', database: 'connected' });
+  } catch (error) {
+    res.status(500).json({ status: 'error', message: 'Database connection failed', details: error.message });
+  }
 });
 
 // Signup endpoint
@@ -63,8 +65,10 @@ app.post('/api/signup', async (req, res) => {
       return res.status(400).json({ error: 'Please provide all required fields' });
     }
 
+    const cleanEmail = email.toLowerCase().trim();
+
     // Check if user already exists
-    const userExists = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    const userExists = await pool.query('SELECT id FROM users WHERE LOWER(email) = $1', [cleanEmail]);
     if (userExists.rows.length > 0) {
       return res.status(400).json({ error: 'User with this email already exists' });
     }
@@ -75,12 +79,17 @@ app.post('/api/signup', async (req, res) => {
       `INSERT INTO users (first_name, last_name, email, college_name, year, password) 
        VALUES ($1, $2, $3, $4, $5, $6) 
        RETURNING id, first_name, last_name, email`,
-      [firstName, lastName, email, collegeName, year, password]
+      [firstName, lastName, cleanEmail, collegeName || '', year || '', password]
     );
 
     res.status(201).json({ 
       message: 'Account created successfully', 
-      user: newUser.rows[0] 
+      user: {
+        id: newUser.rows[0].id,
+        firstName: newUser.rows[0].first_name,
+        lastName: newUser.rows[0].last_name,
+        email: newUser.rows[0].email,
+      }
     });
 
   } catch (error) {
@@ -102,7 +111,10 @@ app.post('/api/login', async (req, res) => {
 
     console.log(`🔍 LOGIN ATTEMPT: [${cleanEmail}]`);
 
-    const user = await pool.query('SELECT * FROM users WHERE LOWER(email) = $1 AND password = $2', [cleanEmail, cleanPassword]);
+    const user = await pool.query(
+      'SELECT id, first_name, last_name, email FROM users WHERE LOWER(email) = $1 AND password = $2',
+      [cleanEmail, cleanPassword]
+    );
 
     if (user.rows.length === 0) {
       console.log(`❌ LOGIN FAILED: No match for [${cleanEmail}]`);
